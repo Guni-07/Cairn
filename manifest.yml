@@ -1,0 +1,281 @@
+modules:
+  rovo:agent:
+    - key: ghost-agent
+      name: Cairn
+      description: >
+        Keeps a leaving teammate's reasoning. Answers why questions from their
+        published Jira work with links, interviews them before they go (they
+        approve every answer), and warns when new work repeats an old mistake.
+      prompt: resource:agent-prompt;prompt.md
+      conversationStarters:
+        - Build a knowledge map for Naina in project PAY
+        - Why do billing retries stop at 7?
+        - What did Naina leave unfinished, and who should own it?
+        - Interview me about my work before I leave
+        - Check my approach before I fix a bug
+      actions:
+        - record-consent
+        - get-knowledge-sources
+        - get-handover-risks
+        - create-handover-ticket
+        - forget-person
+        - save-interview-answer
+        - check-approach
+        - record-decision
+
+  trigger:
+    - key: ghost-new-ticket-check
+      function: onIssueCreated
+      events:
+        - avi:jira:created:issue
+      filter:
+        ignoreSelf: true
+
+  action:
+    - key: record-consent
+      name: Record consent for a memory
+      function: recordConsent
+      actionVerb: CREATE
+      description: >
+        Records approval to read a person's published Jira work for a handover.
+        Required once per person and project before the read actions work.
+        Stores who approved, the reason and an expiry date.
+      inputs:
+        personName:
+          title: Person
+          type: string
+          required: true
+          description: Name or email of the person whose work will be read, for example "Naina Chaudhary".
+        projectKey:
+          title: Jira project key
+          type: string
+          required: true
+          description: The Jira project key, for example PAY.
+        reason:
+          title: Reason
+          type: string
+          required: true
+          description: Why the memory is needed, for example "Naina left; Arjun is taking over billing".
+        expiresInDays:
+          title: Days until expiry
+          type: integer
+          required: false
+          description: How many days the consent lasts. Default 180, allowed 1 to 365.
+
+    - key: get-knowledge-sources
+      name: Get a person's published work
+      function: getKnowledgeSources
+      actionVerb: GET
+      description: >
+        Returns tickets a person owned, reported or commented on in a project,
+        with short excerpts of what they wrote and a link each. Use it for a
+        knowledge map or to answer why questions. Needs consent first.
+      inputs:
+        personName:
+          title: Person
+          type: string
+          required: true
+          description: Name or email of the person, for example "Naina Chaudhary".
+        projectKey:
+          title: Jira project key
+          type: string
+          required: true
+          description: The Jira project key, for example PAY.
+
+    - key: get-handover-risks
+      name: Get handover risks
+      function: getHandoverRisks
+      actionVerb: GET
+      description: >
+        Finds handover risks for a person in a project: open tickets still
+        assigned to them, and the bus factor of each component they worked on.
+        Needs consent first.
+      inputs:
+        personName:
+          title: Person
+          type: string
+          required: true
+          description: Name or email of the person, for example "Naina Chaudhary".
+        projectKey:
+          title: Jira project key
+          type: string
+          required: true
+          description: The Jira project key, for example PAY.
+
+    - key: create-handover-ticket
+      name: Create a handover ticket
+      function: createHandoverTicket
+      actionVerb: CREATE
+      description: >
+        Creates a Jira task that hands over a piece of knowledge or unfinished
+        work, with the cited context in the description. Ask the user to
+        confirm the summary and assignee first.
+      inputs:
+        projectKey:
+          title: Jira project key
+          type: string
+          required: true
+          description: The Jira project key to create the task in, for example PAY.
+        summary:
+          title: Summary
+          type: string
+          required: true
+          description: Short title, for example "Handover - finish idempotency keys on refunds endpoint".
+        details:
+          title: Details
+          type: string
+          required: true
+          description: The context to hand over, including the source ticket keys and links.
+        assigneeName:
+          title: Assignee
+          type: string
+          required: false
+          description: Name or email of the person who should own it. Leave empty for unassigned.
+
+    - key: forget-person
+      name: Delete a memory
+      function: forgetPerson
+      actionVerb: DELETE
+      description: >
+        Deletes the consent record for a person and project, so their work can
+        no longer be read through this agent. Use when asked to delete or
+        forget a memory.
+      inputs:
+        personName:
+          title: Person
+          type: string
+          required: true
+          description: Name or email of the person.
+        projectKey:
+          title: Jira project key
+          type: string
+          required: true
+          description: The Jira project key, for example PAY.
+
+    - key: save-interview-answer
+      name: Save an approved interview answer
+      function: saveInterviewAnswer
+      actionVerb: CREATE
+      description: >
+        Saves one exit-interview answer after the leaving person has read the
+        final wording and said yes. Only works when the person chatting IS the
+        leaver. Never call it before they approve.
+      inputs:
+        personName:
+          title: Person
+          type: string
+          required: true
+          description: The leaving person's name, for example "Naina Chaudhary".
+        projectKey:
+          title: Jira project key
+          type: string
+          required: true
+          description: The Jira project key, for example PAY.
+        topic:
+          title: Topic
+          type: string
+          required: true
+          description: Short question or topic, for example "Why webhook replay docs were never written".
+        answer:
+          title: Approved answer
+          type: string
+          required: true
+          description: The exact wording the person approved.
+        component:
+          title: Component
+          type: string
+          required: false
+          description: Jira component it belongs to, for example Webhooks.
+        relatedTicket:
+          title: Related ticket
+          type: string
+          required: false
+          description: Ticket key the answer explains, for example PAY-14.
+
+    - key: check-approach
+      name: Check an approach against past decisions
+      function: checkApproach
+      actionVerb: GET
+      description: >
+        Checks a planned fix or a ticket against past decisions, gotchas,
+        approved interview answers and earlier human decisions in the project.
+        Use when someone describes how they plan to handle a bug or task.
+      inputs:
+        projectKey:
+          title: Jira project key
+          type: string
+          required: true
+          description: The Jira project key, for example PAY.
+        approach:
+          title: Planned approach
+          type: string
+          required: false
+          description: What the person plans to do, in their words.
+        issueKey:
+          title: Ticket key
+          type: string
+          required: false
+          description: The ticket being worked on, for example PAY-21.
+
+    - key: record-decision
+      name: Accept or override a Cairn warning
+      function: recordDecision
+      actionVerb: CREATE
+      description: >
+        Records a human decision on a Cairn warning for a ticket: accepted, or
+        overridden with a reason. Saves it and posts it on the ticket. Only
+        call after the human states their decision.
+      inputs:
+        issueKey:
+          title: Ticket key
+          type: string
+          required: true
+          description: The ticket the warning is on, for example PAY-21.
+        decision:
+          title: Decision
+          type: string
+          required: true
+          description: Either accept or override.
+        reason:
+          title: Reason
+          type: string
+          required: false
+          description: Why. Required when overriding.
+
+  function:
+    - key: recordConsent
+      handler: index.recordConsent
+    - key: getKnowledgeSources
+      handler: index.getKnowledgeSources
+    - key: getHandoverRisks
+      handler: index.getHandoverRisks
+    - key: createHandoverTicket
+      handler: index.createHandoverTicket
+    - key: forgetPerson
+      handler: index.forgetPerson
+    - key: saveInterviewAnswer
+      handler: index.saveInterviewAnswer
+    - key: checkApproach
+      handler: index.checkApproach
+    - key: recordDecision
+      handler: index.recordDecision
+    - key: onIssueCreated
+      handler: index.onIssueCreated
+
+resources:
+  - key: agent-prompt
+    path: prompts
+
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - read:jira-user
+    - storage:app
+
+app:
+  runtime:
+    name: nodejs26.x
+    memoryMB: 256
+    architecture: arm64
+  id: ari:cloud:ecosystem::app/86c9891a-4d62-4ad0-963d-7a4d22a998d2
